@@ -602,8 +602,8 @@ if args.model == 'm3c':
           
 print(am)
 tr_dataset = GoPDataset('train', am=am)
-tr_dataloader_apa = DataLoader(tr_dataset, batch_size=args.batch_size, shuffle=True)
+tr_dataloader_apa = DataLoader(tr_dataset, batch_size=args.batch_size, shuffle=True, num_workers=8, pin_memory=True)
 te_dataset = GoPDataset('test', am=am)
-te_dataloader = DataLoader(te_dataset, batch_size=2500, shuffle=False)
+te_dataloader = DataLoader(te_dataset, batch_size=2500, shuffle=False, num_workers=8, pin_memory=True)
 
 train(audio_mdl, tr_dataloader_apa, te_dataloader, args)
