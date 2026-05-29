@@ -64,12 +64,12 @@ input_dim_af=12
 output_dim_af=30
 dropout_mlp_af=0.
 
-art_dropout_list=(0.0 0.2 0.4)
+af_dropout_list=(0.0 0.2 0.4)
 repeat_list=(0)
-for art_drop in "${art_dropout_list[@]}"
+for af_drop in "${af_dropout_list[@]}"
 do
     
-    base_exp_dir=../exp/m3c-lr${lr}-afdrop${art_drop}-bs${batch_size}-emb${embed_dim}-${model}-br
+    base_exp_dir=../exp/m3c-lr${lr}-afdrop${af_drop}-bs${batch_size}-emb${embed_dim}-${model}-br
     
     for repeat in "${repeat_list[@]}"
     do
