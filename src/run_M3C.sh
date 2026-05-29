@@ -60,7 +60,7 @@ alpha_mdd=0.03
 
 # ARTICULATORY (EMA) FEATURE FIXED PARAMETERS
 num_convs_af=32
-input_dim_af=12
+input_dim_af=53
 output_dim_af=30
 dropout_mlp_af=0.
 

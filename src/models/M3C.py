@@ -89,7 +89,7 @@ class M3C(nn.Module):
         self.ccc_ssl= CCC(input_dim=input_dim_ssl, num_convs=num_convs_ssl, output_dim=output_dim_ssl ,dropout_cnn=dropout_cnn_ssl, dropout_mlp=dropout_mlp_ssl)
         
         # articulatory feature
-        self.ccc_af = CCC(input_dim=input_dim_af, num_convs=num_convs_af, output_dim=output_dim_af, dropout_cnn=dropout_cnn_af, dropout_mlp=dropout_mlp_af)
+        self.ccc_af = CCC(input_dim=input_dim_af, num_convs=num_convs_af, output_dim=output_dim_af, dropout_cnn=dropout_cnn_af, dropout_mlp=dropout_mlp_af, kernel_size=(1,1))
 
         # Feature fusion
         self.fusion_mlp = nn.Sequential(nn.Linear(output_dim_vc+output_dim_ssl+output_dim_af+self.output_dim_duration_energy,fusion_dim),nn.LayerNorm(fusion_dim),nn.Dropout(dropout_mlp_fusion))

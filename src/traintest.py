@@ -10,6 +10,7 @@ import sys
 import os
 import numpy as np
 import time
+import random
 from torch.utils.data import Dataset, DataLoader
 
 sys.path.append(os.path.dirname(os.path.dirname(sys.path[0])))
@@ -52,7 +53,7 @@ parser.add_argument("--dropout_mlp_ssl", type=float, default=0., help="Probabili
 
 # ARTICULATORY FEATURE EXTRACTION PARAMETERS
 parser.add_argument("--num_convs_af", type=int, default=32, help="Number of convolutional kernels of the Articulatory feature extractor CCC")
-parser.add_argument("--input_dim_af", type=int, default=12, help="Dimension of the input for the Articulatory CCC (PG-MDD EMA standard is 12)")
+parser.add_argument("--input_dim_af", type=int, default=53, help="Dimension of the input for the Articulatory CCC (PG-MDD EMA standard is 12)")
 parser.add_argument("--output_dim_af", type=int, default=6, help="Dimension of the output for the Articulatory CCC")
 parser.add_argument("--dropout_cnn_af", type=float, default=0., help="Probability of dropout for Articulatory CCC output")
 parser.add_argument("--dropout_mlp_af", type=float, default=0., help="Probability of dropout for Articulatory MLP output")
