@@ -57,6 +57,8 @@ class M3C(nn.Module):
                  num_convs_vc, input_dim_vowels, input_dim_consonants, output_dim_vc, dropout_cnn_vc, dropout_mlp_vc,
                  # Parameters for SSL feature extraction
                  num_convs_ssl, input_dim_ssl, output_dim_ssl, dropout_cnn_ssl, dropout_mlp_ssl,
+                 # Parameters for Articulatory (EMA) feature extraction
+                 num_convs_af, input_dim_af, output_dim_af, dropout_cnn_af, dropout_mlp_af,
                  # Parameters for SSL and V/C fusion
                  fusion_dim, dropout_mlp_fusion,
                  # Phoneme-level parameters
@@ -71,6 +73,7 @@ class M3C(nn.Module):
         self.output_dim_duration_energy = 8
         self.output_dim_vc = output_dim_vc
         self.output_dim_ssl = output_dim_ssl
+        self.output_dim_af = output_dim_af
         self.fusion_dim = fusion_dim
         self.output_dim_phn = output_dim_phn
         self.output_dim_word = output_dim_word
@@ -85,8 +88,11 @@ class M3C(nn.Module):
         # SSL
         self.ccc_ssl= CCC(input_dim=input_dim_ssl, num_convs=num_convs_ssl, output_dim=output_dim_ssl ,dropout_cnn=dropout_cnn_ssl, dropout_mlp=dropout_mlp_ssl)
         
+        # articulatory feature
+        self.ccc_af = CCC(input_dim=input_dim_af, num_convs=num_convs_af, output_dim=output_dim_af, dropout_cnn=dropout_cnn_af, dropout_mlp=dropout_mlp_af)
+
         # Feature fusion
-        self.fusion_mlp = nn.Sequential(nn.Linear(output_dim_vc+output_dim_ssl+self.output_dim_duration_energy,fusion_dim),nn.LayerNorm(fusion_dim),nn.Dropout(dropout_mlp_fusion))
+        self.fusion_mlp = nn.Sequential(nn.Linear(output_dim_vc+output_dim_ssl+output_dim_af+self.output_dim_duration_energy,fusion_dim),nn.LayerNorm(fusion_dim),nn.Dropout(dropout_mlp_fusion))
         
         #--------------------------------------------------------------------------------------------------------------------
         
@@ -136,7 +142,7 @@ class M3C(nn.Module):
         
         #--------------------------------------------------------------------------------------------------------------------
 
-    def forward(self, x, phn, words, dur_feat, ener_feat,w2v_feat,hubert_feat,wavlm_feat):
+    def forward(self, x, phn, words, dur_feat, ener_feat,w2v_feat,hubert_feat,wavlm_feat, af_feat=None):
         
         
         #-----------------------------------------------------------------------
@@ -191,7 +197,7 @@ class M3C(nn.Module):
         index_vowels = torch.where(phn_vc == 0, torch.arange(50, device="cuda").expand(x.shape[0], 50), -1)
                  
         # Declare the new processed representation
-        x_conv = -torch.ones(x.shape[0],x.shape[1],(self.output_dim_vc + self.output_dim_ssl),device="cuda")
+        x_conv = -torch.ones(x.shape[0],x.shape[1],(self.output_dim_vc + self.output_dim_ssl + self.output_dim_af),device="cuda")
                      
         # Process with the CNN for both vowels and consonants
         for i in range(x.shape[0]):
@@ -230,10 +236,21 @@ class M3C(nn.Module):
  
             ssl_features_vowels = self.ccc_ssl(ssl_features_vowels)
             ssl_features_consonants = self.ccc_ssl(ssl_features_consonants)
+
+            if af_feat is not None:
+                af_vowels = af_feat[i, index_vowels[i] != -1].unsqueeze(1).unsqueeze(1)
+                af_consonants = af_feat[i, index_consonants[i] != -1].unsqueeze(1).unsqueeze(1)
+                
+                af_features_vowels = self.ccc_af(af_vowels)
+                af_features_consonants = self.ccc_af(af_consonants)
+            else:
+                # Fallback for when no features are provided
+                art_features_vowels = torch.zeros(x_vowels.shape[0], self.output_dim_af, device="cuda")
+                art_features_consonants = torch.zeros(x_consonants.shape[0], self.output_dim_af, device="cuda")
              
             # Concatenate the outputs of the CCCs
-            x_vowels = torch.cat((x_vowels,ssl_features_vowels), dim=1)
-            x_consonants = torch.cat((x_consonants,ssl_features_consonants), dim=1)
+            x_vowels = torch.cat((x_vowels,ssl_features_vowels,af_features_vowels), dim=1)
+            x_consonants = torch.cat((x_consonants,ssl_features_consonants,af_features_consonants), dim=1)
            
             # Reconstruct the original structure
             x_conv[i,index_vowels[i] != -1] = x_vowels
@@ -245,7 +262,7 @@ class M3C(nn.Module):
         
         # Project the features
         x_conv_shape = x_conv.shape
-        x_conv = x_conv.view(-1,(self.output_dim_vc + self.output_dim_ssl + self.output_dim_duration_energy))
+        x_conv = x_conv.view(-1,(self.output_dim_vc + self.output_dim_ssl + self.output_dim_af + self.output_dim_duration_energy))
         x_conv = self.fusion_mlp(x_conv)
         
         # Restore the original shape

@@ -58,22 +58,35 @@ dropout_mlp_utt=.0
 # MDD PARAMETERS
 alpha_mdd=0.03
 
-exp_dir=../exp/m3c-${lr}-${depth}-${head}-${batch_size}-${embed_dim}-${model}-${am}-br
+# ARTICULATORY (EMA) FEATURE FIXED PARAMETERS
+num_convs_af=32
+input_dim_af=12
+output_dim_af=30
+dropout_mlp_af=0.
 
-# repeat times
+art_dropout_list=(0.0 0.2 0.4)
 repeat_list=(0)
-
-for repeat in "${repeat_list[@]}"
-      do
-      mkdir -p $exp_dir-${repeat}
-      python ./traintest.py --lr ${lr} --exp-dir ${exp_dir}-${repeat} \
-      --batch_size ${batch_size} --embed_dim ${embed_dim} --model ${model} --am ${am} --n-epochs ${epochs} --alpha_mdd ${alpha_mdd} \
-      --num_convs_vc ${num_convs_vc} --input_dim_vowels ${input_dim_vowels} --input_dim_consonants ${input_dim_consonants} --output_dim_vc ${output_dim_vc} --dropout_cnn_vc ${dropout_cnn_vc} --dropout_mlp_vc ${dropout_mlp_vc} \
-      --num_convs_ssl ${num_convs_ssl} --input_dim_ssl ${input_dim_ssl} --output_dim_ssl ${output_dim_ssl} --dropout_cnn_ssl ${dropout_cnn_ssl} --dropout_mlp_ssl ${dropout_mlp_ssl} \
-      --fusion_dim ${fusion_dim} --dropout_mlp_fusion ${dropout_mlp_fusion} \
-      --num_convs_phn ${num_convs_phn} --output_dim_phn ${output_dim_phn} --dropout_cnn_phn ${dropout_cnn_phn} --dropout_mlp_phn ${dropout_mlp_phn} \
-      --num_convs_word ${num_convs_word} --output_dim_word ${output_dim_word} --dropout_cnn_word ${dropout_cnn_word} --dropout_mlp_word ${dropout_mlp_word} \
-      --num_convs_utt ${num_convs_utt} --output_dim_utt ${output_dim_utt} --dropout_cnn_utt ${dropout_cnn_utt} --dropout_mlp_utt ${dropout_mlp_utt} \
-
-      done
-python ./collect_summary.py --exp-dir $exp_dir
+for art_drop in "${art_dropout_list[@]}"
+do
+    
+    base_exp_dir=../exp/m3c-lr${lr}-afdrop${art_drop}-bs${batch_size}-emb${embed_dim}-${model}-br
+    
+    for repeat in "${repeat_list[@]}"
+    do
+        current_exp_dir="${base_exp_dir}-${repeat}"
+        mkdir -p "${current_exp_dir}"
+        
+        python ./traintest.py --lr ${lr} --exp-dir "${current_exp_dir}" \
+        --batch_size ${batch_size} --embed_dim ${embed_dim} --model ${model} --am ${am} --n-epochs ${epochs} --alpha_mdd ${alpha_mdd} \
+        --num_convs_vc ${num_convs_vc} --input_dim_vowels ${input_dim_vowels} --input_dim_consonants ${input_dim_consonants} --output_dim_vc ${output_dim_vc} --dropout_cnn_vc ${dropout_cnn_vc} --dropout_mlp_vc ${dropout_mlp_vc} \
+        --num_convs_ssl ${num_convs_ssl} --input_dim_ssl ${input_dim_ssl} --output_dim_ssl ${output_dim_ssl} --dropout_cnn_ssl ${dropout_cnn_ssl} --dropout_mlp_ssl ${dropout_mlp_ssl} \
+        --num_convs_af ${num_convs_af} --input_dim_af ${input_dim_af} --output_dim_af ${output_dim_af} --dropout_cnn_af ${af_drop} --dropout_mlp_af ${dropout_mlp_af} \
+        --fusion_dim ${fusion_dim} --dropout_mlp_fusion ${dropout_mlp_fusion} \
+        --num_convs_phn ${num_convs_phn} --output_dim_phn ${output_dim_phn} --dropout_cnn_phn ${dropout_cnn_phn} --dropout_mlp_phn ${dropout_mlp_phn} \
+        --num_convs_word ${num_convs_word} --output_dim_word ${output_dim_word} --dropout_cnn_word ${dropout_cnn_word} --dropout_mlp_word ${dropout_mlp_word} \
+        --num_convs_utt ${num_convs_utt} --output_dim_utt ${output_dim_utt} --dropout_cnn_utt ${dropout_cnn_utt} --dropout_mlp_utt ${dropout_mlp_utt}
+        
+    done
+    python ./collect_summary.py --exp-dir "${base_exp_dir}"
+    
+done

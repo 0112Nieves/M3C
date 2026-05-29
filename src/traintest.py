@@ -33,6 +33,7 @@ parser.add_argument("--model", type=str, default='gopt', help="name of the model
 parser.add_argument("--am", type=str, default='librispeech', help="name of the acoustic models")
 parser.add_argument("--noise", type=float, default=0., help="the scale of random noise added on the input GoP feature")
 parser.add_argument("--alpha_mdd", type=float, default=0.3, help="weight for MDD loss")
+parser.add_argument("--seed", type=int, default=42, help="random seed for reproducibility")
 
 # V/C FEATURE EXTRACTION PARAMETERS
 parser.add_argument("--num_convs_vc", type=int, default=32, help="Number of convolutional kernels of the vowel and consonant feature extractor CNN")
@@ -48,6 +49,13 @@ parser.add_argument("--input_dim_ssl", type=int, default=6, help="Dimension of t
 parser.add_argument("--output_dim_ssl", type=int, default=6, help="Dimension of the output for the SSL CCC")
 parser.add_argument("--dropout_cnn_ssl", type=float, default=0., help="Probability of dropout for SSL CCC output")
 parser.add_argument("--dropout_mlp_ssl", type=float, default=0., help="Probability of dropout for SSL MLP output")
+
+# ARTICULATORY FEATURE EXTRACTION PARAMETERS
+parser.add_argument("--num_convs_af", type=int, default=32, help="Number of convolutional kernels of the Articulatory feature extractor CCC")
+parser.add_argument("--input_dim_af", type=int, default=12, help="Dimension of the input for the Articulatory CCC (PG-MDD EMA standard is 12)")
+parser.add_argument("--output_dim_af", type=int, default=6, help="Dimension of the output for the Articulatory CCC")
+parser.add_argument("--dropout_cnn_af", type=float, default=0., help="Probability of dropout for Articulatory CCC output")
+parser.add_argument("--dropout_mlp_af", type=float, default=0., help="Probability of dropout for Articulatory MLP output")
 
 # FEATURE FUSION PARAMETERS
 parser.add_argument("--fusion_dim", type=int, default=10, help="Dimension of the output of the MLP fusion of SSL and V/C features")
@@ -129,11 +137,12 @@ def train(audio_model, train_loader_apa, test_loader, args):
             
         audio_model.train()
         
-        for i, (audio_input, phn_label, dur_feat, ener_feat, w2v_feat, hubert_feat, wavlm_feat, cano_phns, real_phns, utt_label, word_label) in enumerate(train_loader):
+        for i, (audio_input, phn_label, dur_feat, ener_feat, w2v_feat, hubert_feat, wavlm_feat, af_feat, cano_phns, real_phns, utt_label, word_label) in enumerate(train_loader):
                     
             wavlm_feat = wavlm_feat.to(device, non_blocking=True)
             hubert_feat = hubert_feat.to(device, non_blocking=True)
             w2v_feat = w2v_feat.to(device, non_blocking=True)
+            af_feat = af_feat.to(device, non_blocking=True)
             ener_feat = ener_feat.to(device, non_blocking=True)
             dur_feat = dur_feat.to(device, non_blocking=True)
             audio_input = audio_input.to(device, non_blocking=True)
@@ -150,7 +159,7 @@ def train(audio_model, train_loader_apa, test_loader, args):
                 print('warm-up learning rate is {:f}'.format(optimizer.param_groups[0]['lr']))
     
             words = word_label[:,:,3]
-            u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd = audio_model(audio_input, cano_phns, words, dur_feat, ener_feat, w2v_feat, hubert_feat, wavlm_feat)
+            u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd = audio_model(audio_input, cano_phns, words, dur_feat, ener_feat, w2v_feat, hubert_feat, wavlm_feat, af_feat)
              
             # APA LOSS--------------------------------------------------------------------------------------------------------------------------
             
@@ -256,18 +265,19 @@ def validate(audio_model, val_loader, args, best_mse):
     A_u1, A_u2, A_u3, A_u4, A_u5, A_utt_target = [], [], [], [], [], []
     A_w1, A_w2, A_w3, A_word_target = [], [], [], []
     with torch.no_grad():
-        for i, (audio_input, phn_label, dur_feat, ener_feat, w2v_feat, hubert_feat, wavlm_feat, cano_phns, real_phns, utt_label, word_label) in enumerate(val_loader):
+        for i, (audio_input, phn_label, dur_feat, ener_feat, w2v_feat, hubert_feat, wavlm_feat, af_feat, cano_phns, real_phns, utt_label, word_label) in enumerate(val_loader):
             
             wavlm_feat = wavlm_feat.to(device)
             hubert_feat = hubert_feat.to(device)
             w2v_feat = w2v_feat.to(device)
+            af_feat = af_feat.to(device)
             audio_input = audio_input.to(device)
             dur_feat = dur_feat.to(device)
             ener_feat = ener_feat.to(device)
             
             # compute output
             words = word_label[:,:,3]
-            u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd = audio_model(audio_input, cano_phns, words, dur_feat, ener_feat,w2v_feat, hubert_feat, wavlm_feat)
+            u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd = audio_model(audio_input, cano_phns, words, dur_feat, ener_feat,w2v_feat, hubert_feat, wavlm_feat, af_feat)
             
             if best_mse != -1:
                 
@@ -479,6 +489,7 @@ class GoPDataset(Dataset):
             self.wavlm_feat = torch.tensor(np.load('../data/'+dir+'/tr_wavlm_features.npy'), dtype=torch.float)
             self.hubert_feat = torch.tensor(np.load('../data/'+dir+'/tr_hub_features.npy'), dtype=torch.float)
             self.w2v_feat = torch.tensor(np.load('../data/'+dir+'/tr_w2v_features.npy'), dtype=torch.float)
+            self.af_feat = torch.tensor(np.load('../data/'+dir+'/tr_ema_feat_v2.npy'), dtype=torch.float)
             self.ener_feat = torch.tensor(np.load('../data/'+dir+'/tr_energy_features.npy'), dtype=torch.float)
             self.dur_feat = torch.tensor(np.load('../data/'+dir+'/tr_duration_features.npy'), dtype=torch.float)
             self.phn_label = torch.tensor(np.load('../data/'+dir+'/tr_label_phn.npy'), dtype=torch.float)
@@ -495,6 +506,7 @@ class GoPDataset(Dataset):
                 
             self.wavlm_feat = torch.tensor(np.load('../data/'+dir+'/te_wavlm_features.npy'), dtype=torch.float)
             self.hubert_feat = torch.tensor(np.load('../data/'+dir+'/te_hub_features.npy'), dtype=torch.float)
+            self.af_feat = torch.tensor(np.load('../data/'+dir+'/te_ema_feat_v2.npy'), dtype=torch.float)
             self.w2v_feat = torch.tensor(np.load('../data/'+dir+'/te_w2v_features.npy'), dtype=torch.float)
             self.ener_feat = torch.tensor(np.load('../data/'+dir+'/te_energy_features.npy'), dtype=torch.float)
             self.dur_feat = torch.tensor(np.load('../data/'+dir+'/te_duration_features.npy'), dtype=torch.float)
@@ -529,9 +541,21 @@ class GoPDataset(Dataset):
 
     def __getitem__(self, idx):
         # feat, phn_label, phn_id, utt_label, word_label
-        return self.feat[idx, :], self.phn_label[idx, :, 1], self.dur_feat[idx,:], self.ener_feat[idx,:], self.w2v_feat[idx,:], self.hubert_feat[idx,:], self.wavlm_feat[idx,:], self.phn_label[idx, :, 0],  self.real_phn_label[idx, :], self.utt_label[idx, :], self.word_label[idx, :]
+        return self.feat[idx, :], self.phn_label[idx, :, 1], self.dur_feat[idx,:], self.ener_feat[idx,:], self.w2v_feat[idx,:], self.hubert_feat[idx,:], self.wavlm_feat[idx,:], self.af_feat[idx,:], self.phn_label[idx, :, 0],  self.real_phn_label[idx, :], self.utt_label[idx, :], self.word_label[idx, :]
 
 args = parser.parse_args()
+
+def set_seed(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.balanced = False
+
+set_seed(args.seed)
 
 am = args.am
 print('now train with {:s} acoustic models'.format(am))
@@ -544,6 +568,7 @@ if args.model == 'm3c':
     print('now train a M3C model')
     audio_mdl = M3C(num_convs_vc = args.num_convs_vc, input_dim_vowels = args.input_dim_vowels, input_dim_consonants = args.input_dim_consonants, output_dim_vc = args.output_dim_vc, dropout_cnn_vc= args.dropout_cnn_vc, dropout_mlp_vc = args.dropout_mlp_vc,
                         num_convs_ssl = args.num_convs_ssl, input_dim_ssl = args.input_dim_ssl, output_dim_ssl = args.output_dim_ssl, dropout_cnn_ssl= args.dropout_cnn_ssl, dropout_mlp_ssl = args.dropout_mlp_ssl,
+                        num_convs_af = args.num_convs_af, input_dim_af = args.input_dim_af, output_dim_af = args.output_dim_af, dropout_cnn_af = args.dropout_cnn_af, dropout_mlp_af = args.dropout_mlp_af,
                         fusion_dim=args.fusion_dim, dropout_mlp_fusion=args.dropout_mlp_fusion,
                         num_convs_phn=args.num_convs_phn, output_dim_phn=args.output_dim_phn, dropout_cnn_phn=args.dropout_cnn_phn, dropout_mlp_phn=args.dropout_cnn_phn, # Phoneme-level parameters
                         num_convs_word=args.num_convs_word, output_dim_word=args.output_dim_word, dropout_cnn_word=args.dropout_cnn_word, dropout_mlp_word=args.dropout_cnn_word, # Word-level parameters
