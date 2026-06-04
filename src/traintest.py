@@ -34,6 +34,12 @@ parser.add_argument("--am", type=str, default='librispeech', help="name of the a
 parser.add_argument("--noise", type=float, default=0., help="the scale of random noise added on the input GoP feature")
 parser.add_argument("--alpha_mdd", type=float, default=0.3, help="weight for MDD loss")
 
+# ConPCO PARAMETERS
+parser.add_argument("--lambda_con", type=float, default=0.1, help="weight for ConPCO contrastive loss")
+parser.add_argument("--lambda_pc", type=float, default=0.05, help="weight for ConPCO phonemic characteristic loss")
+parser.add_argument("--lambda_o", type=float, default=0.5, help="weight for ConPCO ordinal loss")
+parser.add_argument("--tau_conpco", type=float, default=0.07, help="temperature hyper-parameter for ConPCO contrastive loss")
+
 # V/C FEATURE EXTRACTION PARAMETERS
 parser.add_argument("--num_convs_vc", type=int, default=32, help="Number of convolutional kernels of the vowel and consonant feature extractor CNN")
 parser.add_argument("--input_dim_vowels", type=int, default=6, help="Dimension of the input for the Vowel CCC")
@@ -70,6 +76,74 @@ parser.add_argument("--num_convs_utt", type=int, default=32, help="Number of con
 parser.add_argument("--output_dim_utt", type=int, default=6, help="Dimension of the output for the Utterance CCC")
 parser.add_argument("--dropout_cnn_utt", type=float, default=0., help="Probability of dropout for Utterance CCC output")
 parser.add_argument("--dropout_mlp_utt", type=float, default=0., help="Probability of dropout for Utterance MLP output")
+
+def compute_l_con(x_phn, cano_phns, tau=0.07):
+    unique_labels = torch.unique(cano_phns)
+    centroids = []
+    
+    for lbl in unique_labels:
+        mask = (cano_phns == lbl)
+        if torch.sum(mask) > 0:
+            centroids.append(x_phn[mask].mean(dim=0))
+            
+    if len(centroids) < 2:
+        return torch.tensor(0.0, device=x_phn.device)
+        
+    centroids = torch.stack(centroids)  # (M, feature_dim)
+    centroids_norm = F.normalize(centroids, p=2, dim=1)
+    
+    similarity_matrix = torch.matmul(centroids_norm, centroids_norm.T) / tau
+    
+    M = centroids.size(0)
+    labels = torch.arange(M, device=x_phn.device)
+    
+    loss_p2t = F.cross_entropy(similarity_matrix, labels)
+    loss_t2p = F.cross_entropy(similarity_matrix.T, labels)
+    
+    return (loss_p2t + loss_t2p) / 2.0
+
+def compute_l_pc(x_phn, cano_phns):
+    unique_labels = torch.unique(cano_phns)
+    centroids = []
+    for lbl in unique_labels:
+        mask = (cano_phns == lbl)
+        if torch.sum(mask) > 0:
+            centroids.append(x_phn[mask].mean(dim=0))
+            
+    if len(centroids) < 2:
+        return torch.tensor(0.0, device=x_phn.device)
+        
+    centroids = torch.stack(centroids)
+
+    dist_matrix = torch.cdist(centroids, centroids, p=2)
+    M = centroids.size(0)
+    
+    mask = ~torch.eye(M, dtype=torch.bool, device=x_phn.device)
+    l_pc = -torch.mean(dist_matrix[mask])
+    return l_pc
+
+def compute_l_o(x_phn, cano_phns, phn_label, C=2.0):
+    unique_labels = torch.unique(cano_phns)
+    l_o_sum = 0.0
+    total_count = 0
+    
+    for lbl in unique_labels:
+        mask = (cano_phns == lbl)
+        if torch.sum(mask) > 0:
+            centroid = x_phn[mask].mean(dim=0)
+            features_cls = x_phn[mask]
+            scores_cls = phn_label[mask]
+            
+            w_i = torch.abs(C - scores_cls)
+            dists = torch.norm(features_cls - centroid, p=2, dim=1)
+            
+            l_o_sum += torch.sum(w_i * dists)
+            total_count += features_cls.size(0)
+            
+    if total_count == 0:
+        return torch.tensor(0.0, device=x_phn.device)
+        
+    return l_o_sum / total_count
 
 # just to generate the header for the result.csv
 def gen_result_header():
@@ -192,9 +266,24 @@ def train(audio_model, train_loader_apa, test_loader, args):
             loss_mdd = loss_fn_mdd(mdd, real_phns.long())
                 
             #------------------------------------------------------------------------------------------------------------------------------------
-               
+            
+            # ConPCO Loss--------------------------------------------------------------------------------------------------------------------------
+            valid_phn_mask = (cano_phns != -1) & (phn_label >= 0)
+            flat_x_phn = x_phn[valid_phn_mask]
+            flat_cano_phns = cano_phns[valid_phn_mask]
+            flat_phn_label = phn_label[valid_phn_mask]
+
+            if flat_x_phn.size(0) > 0:
+                l_con = compute_l_con(flat_x_phn, flat_cano_phns, tau=args.tau_conpco)
+                l_pc = compute_l_pc(flat_x_phn, flat_cano_phns)
+                l_o = compute_l_o(flat_x_phn, flat_cano_phns, flat_phn_label, C=2.0)
+                
+                loss_conpco = args.lambda_con * l_con + args.lambda_pc * l_pc + args.lambda_o * l_o
+            else:
+                loss_conpco = torch.tensor(0.0, device=device)
+
             # Final loss
-            loss = loss_apa + args.alpha_mdd * loss_mdd 
+            loss = loss_apa + args.alpha_mdd * loss_mdd + loss_conpco
 
             optimizer.zero_grad()
             loss.backward()  
