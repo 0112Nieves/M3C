@@ -214,6 +214,8 @@ def train(audio_model, train_loader_apa, test_loader, args):
             phn_label = phn_label.to(device, non_blocking=True)
             utt_label = utt_label.to(device, non_blocking=True)
             word_label = word_label.to(device, non_blocking=True)
+            cano_phns = cano_phns.to(device, non_blocking=True)
+            real_phns = real_phns.to(device, non_blocking=True)
                         
             # warmup
             warm_up_step = 100
@@ -353,9 +355,11 @@ def validate(audio_model, val_loader, args, best_mse):
             audio_input = audio_input.to(device)
             dur_feat = dur_feat.to(device)
             ener_feat = ener_feat.to(device)
+            cano_phns = cano_phns.to(device)
+            real_phns = real_phns.to(device)
             
             # compute output
-            words = word_label[:,:,3]
+            words = word_label[:,:,3].to(device)
             u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd = audio_model(audio_input, cano_phns, words, dur_feat, ener_feat,w2v_feat, hubert_feat, wavlm_feat)
             
             if best_mse != -1:
