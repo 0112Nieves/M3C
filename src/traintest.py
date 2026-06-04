@@ -34,6 +34,12 @@ parser.add_argument("--am", type=str, default='librispeech', help="name of the a
 parser.add_argument("--noise", type=float, default=0., help="the scale of random noise added on the input GoP feature")
 parser.add_argument("--alpha_mdd", type=float, default=0.3, help="weight for MDD loss")
 
+# THINK TOKENS PARAMETERS
+parser.add_argument("--num_think_phn", type=int, default=1, help="Number of think tokens at phoneme-level")
+parser.add_argument("--num_think_word", type=int, default=1, help="Number of think tokens at word-level")
+parser.add_argument("--num_think_utt", type=int, default=2, help="Number of think tokens at utterance-level")
+parser.add_argument("--dropout_think", type=float, default=0.3, help="Dropout rate for learnable think tokens")
+
 # V/C FEATURE EXTRACTION PARAMETERS
 parser.add_argument("--num_convs_vc", type=int, default=32, help="Number of convolutional kernels of the vowel and consonant feature extractor CNN")
 parser.add_argument("--input_dim_vowels", type=int, default=6, help="Dimension of the input for the Vowel CCC")
@@ -272,18 +278,21 @@ def validate(audio_model, val_loader, args, best_mse):
             if best_mse != -1:
                 
                 mask = cano_phns != -1
-                cano_phns = cano_phns[mask]
-                real_phns = real_phns[mask]
-                x_phn = x_phn[mask]
-                mdd = mdd[mask]
+                x_phn_cut = x_phn[:, :cano_phns.shape[1], :]
+                mdd_cut = mdd[:, :cano_phns.shape[1], :]
+                
+                cano_phns_valid = cano_phns[mask]
+                real_phns_valid = real_phns[mask]
+                x_phn_valid = x_phn_cut[mask]
+                mdd_valid = mdd_cut[mask]
                 
                 # DISTANCES -------------------------------------------------------------------------------------------------
     
-                unique_classes = torch.unique(cano_phns)
+                unique_classes = torch.unique(cano_phns_valid)
 
                 for cls in unique_classes:
-                    mask = (cano_phns == cls)  
-                    vectors_cls = x_phn[mask]  
+                    cls_mask = (cano_phns_valid == cls)  
+                    vectors_cls = x_phn_valid[cls_mask]  
                     
                     if cls.item() not in centroids:
                         centroids[cls.item()] = []  
@@ -299,35 +308,36 @@ def validate(audio_model, val_loader, args, best_mse):
                 # Compute distances between each pair of centroids
                 num_classes = len(centroids.keys())
                 
-                centroids_list = [centroids[cls] for cls in sorted(centroids.keys())]  # Sort by key
+                if num_classes > 1:
+                    centroids_list = [centroids[cls] for cls in sorted(centroids.keys())]  # Sort by key
 
-                centroids_tensor = torch.stack(centroids_list)
-                distances = torch.cdist(centroids_tensor, centroids_tensor, p=2)  # L2 norm (Euclidean)
-                
-                # Mask the diagonal (distance of a centroid to itself = 0)
-                mask = ~torch.eye(num_classes, dtype=torch.bool, device=centroids_tensor.device)
-                valid_distances = distances[mask]  # Only distances between different centroids
-                        
-                # Mean distance between centroids
-                mean_dis = valid_distances.mean()
-                
-                # Total (sum) distance between centroids
-                sum_dis = valid_distances.sum()
+                    centroids_tensor = torch.stack(centroids_list)
+                    distances = torch.cdist(centroids_tensor, centroids_tensor, p=2)  # L2 norm (Euclidean)
+                    
+                    # Mask the diagonal (distance of a centroid to itself = 0)
+                    mask_diag = ~torch.eye(num_classes, dtype=torch.bool, device=centroids_tensor.device)
+                    valid_distances = distances[mask_diag]  # Only distances between different centroids
+                            
+                    # Mean distance between centroids
+                    mean_dis = valid_distances.mean()
+                    # Total (sum) distance between centroids
+                    sum_dis = valid_distances.sum()
+                else:
+                    mean_dis = sum_dis = 0
                 
                 # MDD ------------------------------------------------------------------------------------------------
                 # Compute precision, recall, and F1-score
                 from sklearn.metrics import precision_recall_fscore_support
-                mdd = mdd.cpu().numpy()
-                mdd = np.argmax(mdd, axis=1)  # Convert to class labels
-                real_phns = real_phns.cpu().numpy()
-                precision, recall, f1_score, _ = precision_recall_fscore_support(real_phns, mdd, average='macro')
+                mdd_np = mdd_valid.cpu().numpy()
+                mdd_np = np.argmax(mdd_np, axis=1)  # Convert to class labels
+                real_phns_np = real_phns_valid.cpu().numpy()
+                precision, recall, f1_score, _ = precision_recall_fscore_support(real_phns_np, mdd_np, average='macro', zero_division=0)
                 # ------------------------------------------------------------------------------------------------------------
                 
             else:
                 mean_dis = sum_dis = 0
                 precision = recall = f1_score = 0
             # ------------------------------------------------------------------------------------------------------------
-            
             
             p = p.to('cpu').detach()
             u1, u2, u3, u4, u5 = u1.to('cpu').detach(), u2.to('cpu').detach(), u3.to('cpu').detach(), u4.to('cpu').detach(), u5.to('cpu').detach()
@@ -419,9 +429,6 @@ def valid_word(audio_output, target):
     valid_token_pred = []
     valid_token_target = []
 
-    # unique, counts = np.unique(np.array(target), return_counts=True)
-    # print(dict(zip(unique, counts)))
-
     # for each utterance
     for i in range(target.shape[0]):
         prev_w_id = 0
@@ -460,12 +467,10 @@ def valid_word(audio_output, target):
 class GoPDataset(Dataset):
     def __init__(self, set, am='librispeech'):
         
-        # normalize the input to 0 mean and unit std.
         print(am)
          
         if am=="features_vc_clean_embbedings_norm":
             dir='GoP_VC_Features_Embbeding_norm'
-                    
         else:
             raise ValueError('Acoustic Model Unrecognized.')
 
@@ -503,17 +508,10 @@ class GoPDataset(Dataset):
             self.utt_label = torch.tensor(np.load('../data/'+dir+'/te_label_utt.npy'), dtype=torch.float)
             self.word_label = torch.tensor(np.load('../data/'+dir+'/te_label_word.npy'), dtype=torch.float)
 
-        # No normalization is needed because our inputs are already normalized.
-        #self.feat = self.norm_valid(self.feat, norm_mean, norm_std)
-       
-        # normalize the utt_label to 0-2 (same with phn score range)
         self.utt_label = self.utt_label / 5
-        # the last dim is word_id, so not normalizing
         self.word_label[:, :, 0:3] = self.word_label[:, :, 0:3] / 5
         self.phn_label[:, :, 1] = self.phn_label[:, :, 1]
         
-    
-    # only normalize valid tokens, not padded token
     def norm_valid(self, feat, norm_mean, norm_std):
         norm_feat = torch.zeros_like(feat)
         for i in range(feat.shape[0]):
@@ -528,28 +526,32 @@ class GoPDataset(Dataset):
         return self.feat.shape[0]
 
     def __getitem__(self, idx):
-        # feat, phn_label, phn_id, utt_label, word_label
         return self.feat[idx, :], self.phn_label[idx, :, 1], self.dur_feat[idx,:], self.ener_feat[idx,:], self.w2v_feat[idx,:], self.hubert_feat[idx,:], self.wavlm_feat[idx,:], self.phn_label[idx, :, 0],  self.real_phn_label[idx, :], self.utt_label[idx, :], self.word_label[idx, :]
 
 args = parser.parse_args()
-
 am = args.am
 print('now train with {:s} acoustic models'.format(am))
 feat_dim = {"features_vc_clean_embbedings_norm":24}
-
-input_dim=feat_dim[am]
-
+input_dim = feat_dim[am]
 
 if args.model == 'm3c':
     print('now train a M3C model')
     audio_mdl = M3C(num_convs_vc = args.num_convs_vc, input_dim_vowels = args.input_dim_vowels, input_dim_consonants = args.input_dim_consonants, output_dim_vc = args.output_dim_vc, dropout_cnn_vc= args.dropout_cnn_vc, dropout_mlp_vc = args.dropout_mlp_vc,
                         num_convs_ssl = args.num_convs_ssl, input_dim_ssl = args.input_dim_ssl, output_dim_ssl = args.output_dim_ssl, dropout_cnn_ssl= args.dropout_cnn_ssl, dropout_mlp_ssl = args.dropout_mlp_ssl,
                         fusion_dim=args.fusion_dim, dropout_mlp_fusion=args.dropout_mlp_fusion,
-                        num_convs_phn=args.num_convs_phn, output_dim_phn=args.output_dim_phn, dropout_cnn_phn=args.dropout_cnn_phn, dropout_mlp_phn=args.dropout_cnn_phn, # Phoneme-level parameters
-                        num_convs_word=args.num_convs_word, output_dim_word=args.output_dim_word, dropout_cnn_word=args.dropout_cnn_word, dropout_mlp_word=args.dropout_cnn_word, # Word-level parameters
-                        num_convs_utt=args.num_convs_utt, output_dim_utt=args.output_dim_utt, dropout_cnn_utt=args.dropout_cnn_utt, dropout_mlp_utt=args.dropout_cnn_utt, # Utterance-level parameters
+                        num_convs_phn=args.num_convs_phn, output_dim_phn=args.output_dim_phn, dropout_cnn_phn=args.dropout_cnn_phn, dropout_mlp_phn=args.dropout_cnn_phn, 
+                        num_convs_word=args.num_convs_word, output_dim_word=args.output_dim_word, dropout_cnn_word=args.dropout_cnn_word, dropout_mlp_word=args.dropout_cnn_word, 
+                        num_convs_utt=args.num_convs_utt, output_dim_utt=args.output_dim_utt, dropout_cnn_utt=args.dropout_cnn_utt, dropout_mlp_utt=args.dropout_cnn_utt, 
+                        num_think_phn=args.num_think_phn, num_think_word=args.num_think_word, num_think_utt=args.num_think_utt, dropout_think=args.dropout_think
 ) 
     print()
+    print("THINK TOKEN PARAMETERS")
+    print(f"Phone-level Think Tokens: {args.num_think_phn}")
+    print(f"Word-level Think Tokens: {args.num_think_word}")
+    print(f"Utterance-level Think Tokens: {args.num_think_utt}")
+    print(f"Think Token Dropout: {args.dropout_think}")
+    print()
+    
     print("V/C FEATURE EXTRACTION PARAMETERS")
     print(f"Number of convolutions: {args.num_convs_vc}")
     print(f"Input dim vowels: {args.input_dim_vowels}")
@@ -557,7 +559,6 @@ if args.model == 'm3c':
     print(f"Output dim: {args.output_dim_vc}")
     print(f"Dropout CNN: {args.dropout_cnn_vc}")
     print(f"Dropout MLP: {args.dropout_mlp_vc}")
-    print()
     print()
     
     print("SSL FEATURE EXTRACTION PARAMETERS")
@@ -567,12 +568,10 @@ if args.model == 'm3c':
     print(f"Dropout CNN: {args.dropout_cnn_ssl}")
     print(f"Dropout MLP: {args.dropout_mlp_ssl}")
     print()
-    print()
     
     print("FEATURE FUSION PARAMETERS")
     print(f"Fusion dim: {args.fusion_dim}")
     print(f"Dropout MLP: {args.dropout_mlp_fusion}")
-    print()
     print()
     
     print("PHONEME-LEVEL PARAMETERS")
@@ -581,7 +580,6 @@ if args.model == 'm3c':
     print(f"Dropout CNN: {args.dropout_cnn_phn}")
     print(f"Dropout MLP: {args.dropout_mlp_phn}")
     print()
-    print()
     
     print("WORD-LEVEL PARAMETERS")
     print(f"Number of convolutions: {args.num_convs_word}")
@@ -589,14 +587,12 @@ if args.model == 'm3c':
     print(f"Dropout CNN: {args.dropout_cnn_word}")
     print(f"Dropout MLP: {args.dropout_mlp_word}")
     print()
-    print()
     
     print("UTTERANCE-LEVEL PARAMETERS")
     print(f"Number of convolutions: {args.num_convs_utt}")
     print(f"Output dim: {args.output_dim_utt}")
     print(f"Dropout CNN: {args.dropout_cnn_utt}")
     print(f"Dropout MLP: {args.dropout_mlp_utt}")
-    print()
     print()
     sys.stdout.flush()
           

@@ -16,13 +16,15 @@ import torch.nn.functional as F
 
 
 class CCC(nn.Module):
-    def __init__(self, output_dim, num_convs=32, input_dim=24, dropout_cnn=.0, dropout_mlp=.0, input_channels = 1, kernel_size=(3,1)):
+    def __init__(self, output_dim, num_convs=32, input_dim=24, dropout_cnn=.0, dropout_mlp=.0, input_channels = 1, kernel_size=(3,1), num_think=0):
         super().__init__()
         
         self.embed_dim = input_dim
         self.num_kernels_layer1 = num_convs
+
+        actual_kernel_size = (kernel_size[0] + num_think, kernel_size[1])
                 
-        self.conv = nn.Conv2d(input_channels, num_convs, kernel_size=kernel_size)
+        self.conv = nn.Conv2d(input_channels, num_convs, kernel_size=actual_kernel_size)
                         
         self.phn_proj = nn.Linear(num_convs*(input_dim-(kernel_size[1]-1)),output_dim)
         
@@ -65,6 +67,8 @@ class M3C(nn.Module):
                  num_convs_word, output_dim_word, dropout_cnn_word, dropout_mlp_word,
                  # Utterance-level parameters
                  num_convs_utt, output_dim_utt, dropout_cnn_utt, dropout_mlp_utt,
+                 # Think Tokens
+                 num_think_phn=0, num_think_word=0, num_think_utt=0, dropout_think=0.3
                  ):
         super().__init__()
         
@@ -75,6 +79,19 @@ class M3C(nn.Module):
         self.output_dim_phn = output_dim_phn
         self.output_dim_word = output_dim_word
         self.output_dim_utt = output_dim_utt
+
+        self.num_think_phn = num_think_phn
+        self.num_think_word = num_think_word
+        self.num_think_utt = num_think_utt
+
+        if self.num_think_phn > 0:
+            self.phn_think_tokens = nn.Parameter(torch.randn(num_think_phn, fusion_dim + 1))
+        if self.num_think_word > 0:
+            self.word_think_tokens = nn.Parameter(torch.randn(num_think_word, output_dim_phn))
+        if self.num_think_utt > 0:
+            self.utt_think_tokens = nn.Parameter(torch.randn(num_think_utt, output_dim_word))
+            
+        self.think_dropout = nn.Dropout(dropout_think)
         
         # FEATURE EXTRACTION LEVEL
         
@@ -91,7 +108,7 @@ class M3C(nn.Module):
         #--------------------------------------------------------------------------------------------------------------------
         
         # PHONEME LEVEL
-        self.ccc_phn= CCC(input_dim=fusion_dim+1, num_convs=num_convs_phn, output_dim=output_dim_phn, dropout_cnn=dropout_cnn_phn, dropout_mlp=dropout_mlp_phn, kernel_size=(3,1))
+        self.ccc_phn= CCC(input_dim=fusion_dim+1, num_convs=num_convs_phn, output_dim=output_dim_phn, dropout_cnn=dropout_cnn_phn, dropout_mlp=dropout_mlp_phn, kernel_size=(3,1), num_think=num_think_phn)
         
         self.proj_phn = nn.Linear(output_dim_phn, output_dim_phn)
         self.proj_mdd = nn.Linear(output_dim_phn, output_dim_phn)
@@ -103,7 +120,7 @@ class M3C(nn.Module):
         #--------------------------------------------------------------------------------------------------------------------
         
         # WORD LEVEL
-        self.ccc_word= CCC(input_dim=output_dim_phn, num_convs=num_convs_word, output_dim=output_dim_word, dropout_cnn=0., dropout_mlp=dropout_mlp_word, kernel_size=(12,1))
+        self.ccc_word= CCC(input_dim=output_dim_phn, num_convs=num_convs_word, output_dim=output_dim_word, dropout_cnn=0., dropout_mlp=dropout_mlp_word, kernel_size=(12,1), num_think=num_think_word)
                 
         self.proj_w1 = nn.Sequential(nn.Linear(output_dim_word, output_dim_word), nn.Dropout(dropout_cnn_word))
         self.proj_w2 = nn.Sequential(nn.Linear(output_dim_word, output_dim_word), nn.Dropout(dropout_cnn_word))
@@ -117,7 +134,7 @@ class M3C(nn.Module):
         #--------------------------------------------------------------------------------------------------------------------
         
         # UTTERANCE LEVEL
-        self.ccc_utt= CCC(input_dim=output_dim_utt, num_convs=num_convs_utt, output_dim=output_dim_utt, dropout_cnn=dropout_cnn_utt, dropout_mlp=dropout_mlp_utt, kernel_size=(50,1))
+        self.ccc_utt= CCC(input_dim=output_dim_utt, num_convs=num_convs_utt, output_dim=output_dim_utt, dropout_cnn=dropout_cnn_utt, dropout_mlp=dropout_mlp_utt, kernel_size=(50,1), num_think=num_think_utt)
         
         self.proj_u1 = nn.Linear(output_dim_utt, output_dim_utt)
         self.proj_u2 = nn.Linear(output_dim_utt, output_dim_utt)
@@ -295,6 +312,11 @@ class M3C(nn.Module):
                         continue
                 
             conv_phn = torch.stack(conv_phn)
+
+            if self.num_think_phn > 0:
+                phn_think = self.think_dropout(self.phn_think_tokens)
+                phn_think = phn_think.unsqueeze(0).expand(conv_phn.shape[0], -1, -1)
+                conv_phn = torch.cat([conv_phn, phn_think], dim=1)
             
             # Prepare the input
             conv_phn = conv_phn.unsqueeze(1)
@@ -354,6 +376,11 @@ class M3C(nn.Module):
                    
             # Group the concatenations
             conv_words = torch.stack(conv_words)
+
+            if self.num_think_word > 0:
+                word_think = self.think_dropout(self.word_think_tokens)
+                word_think = word_think.unsqueeze(0).expand(conv_words.shape[0], -1, -1)
+                conv_words = torch.cat([conv_words, word_think], dim=1)
                  
             # Prepare the input
             conv_words = conv_words.unsqueeze(1)
@@ -400,6 +427,11 @@ class M3C(nn.Module):
         u3 = -torch.ones(x.shape[0], 1,device="cuda")        
         u4 = -torch.ones(x.shape[0], 1,device="cuda")
         u5 = -torch.ones(x.shape[0], 1,device="cuda")
+
+        if self.num_think_utt > 0:
+            utt_think = self.think_dropout(self.utt_think_tokens)
+            utt_think = utt_think.unsqueeze(0).expand(x_word.shape[0], -1, -1)
+            x_word = torch.cat([x_word, utt_think], dim=1)
         
         # Prepare the input
         x_word = x_word.unsqueeze(1)
