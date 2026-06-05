@@ -57,6 +57,7 @@ dropout_mlp_utt=.0
 
 # MDD PARAMETERS
 alpha_mdd=0.03
+alpha_dexent=1.0
 
 exp_dir=../exp/m3c-${lr}-${depth}-${head}-${batch_size}-${embed_dim}-${model}-${am}-br
 
@@ -67,7 +68,7 @@ for repeat in "${repeat_list[@]}"
       do
       mkdir -p $exp_dir-${repeat}
       python ./traintest.py --lr ${lr} --exp-dir ${exp_dir}-${repeat} \
-      --batch_size ${batch_size} --embed_dim ${embed_dim} --model ${model} --am ${am} --n-epochs ${epochs} --alpha_mdd ${alpha_mdd} \
+      --batch_size ${batch_size} --embed_dim ${embed_dim} --model ${model} --am ${am} --n-epochs ${epochs} --alpha_mdd ${alpha_mdd} --alpha_dexent ${alpha_dexent} \
       --num_convs_vc ${num_convs_vc} --input_dim_vowels ${input_dim_vowels} --input_dim_consonants ${input_dim_consonants} --output_dim_vc ${output_dim_vc} --dropout_cnn_vc ${dropout_cnn_vc} --dropout_mlp_vc ${dropout_mlp_vc} \
       --num_convs_ssl ${num_convs_ssl} --input_dim_ssl ${input_dim_ssl} --output_dim_ssl ${output_dim_ssl} --dropout_cnn_ssl ${dropout_cnn_ssl} --dropout_mlp_ssl ${dropout_mlp_ssl} \
       --fusion_dim ${fusion_dim} --dropout_mlp_fusion ${dropout_mlp_fusion} \
