@@ -58,7 +58,7 @@ dropout_mlp_utt=.0
 # MDD PARAMETERS
 alpha_mdd=0.03
 
-exp_dir=../exp/m3c-${lr}-${depth}-${head}-${batch_size}-${embed_dim}-${model}-${am}-br
+exp_dir=../exp/m3c-${lr}-${depth}-${head}-${batch_size}-${embed_dim}-${model}-${am}-br-ConPCO
 
 # repeat times
 repeat_list=(0)

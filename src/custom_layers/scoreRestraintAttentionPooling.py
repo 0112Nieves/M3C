@@ -106,22 +106,8 @@ class ScoreRestraintAttentionPooling(nn.Module):
         aggregated_vector = torch.sum(weighted_hidden_states, dim=0)
         
         
-        # Aplicación de la normalización por longitud (1/N).
-        # N es el número de elementos no acolchados en cada secuencia del lote.
-        if mask is not None:
-            # Sumamos la máscara para obtener la longitud real de cada secuencia.
-            # Shape: ->
-            sequence_lengths = mask.sum(dim=0)
-            # Añadimos una dimensión para la división: ->
-            sequence_lengths = sequence_lengths.unsqueeze(-1)
-            # Evitar división por cero si hay secuencias vacías.
-            sequence_lengths = torch.clamp(sequence_lengths, min=1)
-        else:
-            # Si no hay máscara, todas las secuencias tienen la misma longitud.
-            sequence_lengths = hidden_states.shape[0]
-
-        # Normalización final.
-        # Shape: / ->
-        final_aggregated_vector = aggregated_vector / sequence_lengths
+        # Omitimos la división por sequence_lengths para evitar escala incorrecta de la atención.
+        # En su lugar, expandimos el vector para mantener el formato de salida esperado (1, output_dim).
+        final_aggregated_vector = aggregated_vector.unsqueeze(0)
                 
         return final_aggregated_vector

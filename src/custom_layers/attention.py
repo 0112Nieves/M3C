@@ -32,8 +32,8 @@ class Aspect_Attention_op2(nn.Module):
         elif self.activation == 'tanh':
             weights = torch.tensordot(self.att_v, torch.tanh(y), dims=([0], [2]))
 
-        weights = F.softmax(weights, dim=0)
-        out = x2 * weights.repeat(1, x2.shape[2]).reshape(weights.shape[0], weights.shape[1], x2.shape[2])
+        weights = F.softmax(weights, dim=-1)
+        out = x2 * weights.unsqueeze(-1)
         #--------------------------------------------------------------------------------------------------
         
         # Cross attention aspect----------------------------------------------------------------------------
