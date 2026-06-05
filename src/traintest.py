@@ -10,6 +10,8 @@ import sys
 import os
 import numpy as np
 import time
+import torch
+import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 
 sys.path.append(os.path.dirname(os.path.dirname(sys.path[0])))
@@ -33,6 +35,8 @@ parser.add_argument("--model", type=str, default='gopt', help="name of the model
 parser.add_argument("--am", type=str, default='librispeech', help="name of the acoustic models")
 parser.add_argument("--noise", type=float, default=0., help="the scale of random noise added on the input GoP feature")
 parser.add_argument("--alpha_mdd", type=float, default=0.3, help="weight for MDD loss")
+parser.add_argument("--alpha_dexent", type=float, default=1.0, help="balancing hyperparameter for decoupled cross-entropy loss (deXent)")
+
 
 # V/C FEATURE EXTRACTION PARAMETERS
 parser.add_argument("--num_convs_vc", type=int, default=32, help="Number of convolutional kernels of the vowel and consonant feature extractor CNN")
@@ -185,12 +189,31 @@ def train(audio_model, train_loader_apa, test_loader, args):
                
             # MDD Loss--------------------------------------------------------------------------------------------------------------------------
             mask = real_phns != -1
-            real_phns = real_phns[mask].to(device)
-            mdd = mdd[mask]
-                     
-            # We compute the MDD loss
-            loss_mdd = loss_fn_mdd(mdd, real_phns.long())
-                
+            real_phns_valid = real_phns[mask].to(device)
+            mdd_valid = mdd[mask]
+            
+            # Decoupled Cross-entropy Loss (deXent)
+            cano_phns_valid = cano_phns[mask].to(device)
+            
+            # 1. Compute element-wise cross-entropy loss
+            loss_mdd_all = F.cross_entropy(mdd_valid, real_phns_valid.long(), reduction='none')
+            
+            # 2. Determine hit (correct) and mis (mispronounced) masks
+            hit_mask = (real_phns_valid == cano_phns_valid)
+            mis_mask = (real_phns_valid != cano_phns_valid)
+            
+            # 3. Calculate subset losses (means)
+            loss_xent_hit = loss_mdd_all[hit_mask].mean() if hit_mask.any() else torch.tensor(0.0, device=device)
+            loss_xent_mis = loss_mdd_all[mis_mask].mean() if mis_mask.any() else torch.tensor(0.0, device=device)
+            
+            # 4. Compute balance weight based on ratio: w_mis = (num_hit / num_mis) ** alpha_dexent
+            num_hit = hit_mask.sum().float()
+            num_mis = mis_mask.sum().float()
+            ratio = (num_hit + 1e-6) / (num_mis + 1e-6)
+            w_mis = torch.pow(ratio, args.alpha_dexent)
+            
+            # 5. Combined decoupled loss
+            loss_mdd = loss_xent_hit + w_mis * loss_xent_mis
             #------------------------------------------------------------------------------------------------------------------------------------
                
             # Final loss
