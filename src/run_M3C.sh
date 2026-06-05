@@ -57,14 +57,14 @@ dropout_mlp_utt=.0
 
 # MDD PARAMETERS
 alpha_mdd=0.03
-alpha_dexent_list=(0.3 0.5 1.0)
+alpha_dexent_list=(0.3 0.5 0.7 0.9)
 
 # repeat times
 repeat_list=(0)
 
 for alpha_dexent in "${alpha_dexent_list[@]}"
 do
-    exp_dir=../exp/m3c-deXent-${alpha_dexent}-${lr}-${batch_size}-${embed_dim}-${model}-${am}-br
+    exp_dir=../exp/m3c-deXent-${alpha_dexent}-${lr}-${batch_size}-${embed_dim}-${model}-${am}-br-deXent
     
     echo "=========================================================="
     echo "Running deXent Experiment with alpha_dexent = ${alpha_dexent}"

@@ -103,6 +103,7 @@ def train(audio_model, train_loader_apa, test_loader, args):
     best_epoch, best_mse = 0, 999
     global_step, epoch = 0, 0
     exp_dir = args.exp_dir
+    os.makedirs(exp_dir, exist_ok=True)
 
     if not isinstance(audio_model, nn.DataParallel):
         audio_model = nn.DataParallel(audio_model)
