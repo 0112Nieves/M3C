@@ -57,24 +57,31 @@ dropout_mlp_utt=.0
 
 # MDD PARAMETERS
 alpha_mdd=0.03
-alpha_dexent=1.0
-
-exp_dir=../exp/m3c-${lr}-${depth}-${head}-${batch_size}-${embed_dim}-${model}-${am}-br
+alpha_dexent_list=(0.3 0.5 1.0)
 
 # repeat times
 repeat_list=(0)
 
-for repeat in "${repeat_list[@]}"
-      do
-      mkdir -p $exp_dir-${repeat}
-      python ./traintest.py --lr ${lr} --exp-dir ${exp_dir}-${repeat} \
-      --batch_size ${batch_size} --embed_dim ${embed_dim} --model ${model} --am ${am} --n-epochs ${epochs} --alpha_mdd ${alpha_mdd} --alpha_dexent ${alpha_dexent} \
-      --num_convs_vc ${num_convs_vc} --input_dim_vowels ${input_dim_vowels} --input_dim_consonants ${input_dim_consonants} --output_dim_vc ${output_dim_vc} --dropout_cnn_vc ${dropout_cnn_vc} --dropout_mlp_vc ${dropout_mlp_vc} \
-      --num_convs_ssl ${num_convs_ssl} --input_dim_ssl ${input_dim_ssl} --output_dim_ssl ${output_dim_ssl} --dropout_cnn_ssl ${dropout_cnn_ssl} --dropout_mlp_ssl ${dropout_mlp_ssl} \
-      --fusion_dim ${fusion_dim} --dropout_mlp_fusion ${dropout_mlp_fusion} \
-      --num_convs_phn ${num_convs_phn} --output_dim_phn ${output_dim_phn} --dropout_cnn_phn ${dropout_cnn_phn} --dropout_mlp_phn ${dropout_mlp_phn} \
-      --num_convs_word ${num_convs_word} --output_dim_word ${output_dim_word} --dropout_cnn_word ${dropout_cnn_word} --dropout_mlp_word ${dropout_mlp_word} \
-      --num_convs_utt ${num_convs_utt} --output_dim_utt ${output_dim_utt} --dropout_cnn_utt ${dropout_cnn_utt} --dropout_mlp_utt ${dropout_mlp_utt} \
+for alpha_dexent in "${alpha_dexent_list[@]}"
+do
+    exp_dir=../exp/m3c-deXent-${alpha_dexent}-${lr}-${batch_size}-${embed_dim}-${model}-${am}-br
+    
+    echo "=========================================================="
+    echo "Running deXent Experiment with alpha_dexent = ${alpha_dexent}"
+    echo "exp_dir: ${exp_dir}"
+    echo "=========================================================="
 
-      done
-python ./collect_summary.py --exp-dir $exp_dir
+    for repeat in "${repeat_list[@]}"
+    do
+        mkdir -p ${exp_dir}-${repeat}
+        python ./traintest.py --lr ${lr} --exp-dir ${exp_dir}-${repeat} \
+        --batch_size ${batch_size} --embed_dim ${embed_dim} --model ${model} --am ${am} --n-epochs ${epochs} --alpha_mdd ${alpha_mdd} --alpha_dexent ${alpha_dexent} \
+        --num_convs_vc ${num_convs_vc} --input_dim_vowels ${input_dim_vowels} --input_dim_consonants ${input_dim_consonants} --output_dim_vc ${output_dim_vc} --dropout_cnn_vc ${dropout_cnn_vc} --dropout_mlp_vc ${dropout_mlp_vc} \
+        --num_convs_ssl ${num_convs_ssl} --input_dim_ssl ${input_dim_ssl} --output_dim_ssl ${output_dim_ssl} --dropout_cnn_ssl ${dropout_cnn_ssl} --dropout_mlp_ssl ${dropout_mlp_ssl} \
+        --fusion_dim ${fusion_dim} --dropout_mlp_fusion ${dropout_mlp_fusion} \
+        --num_convs_phn ${num_convs_phn} --output_dim_phn ${output_dim_phn} --dropout_cnn_phn ${dropout_cnn_phn} --dropout_mlp_phn ${dropout_mlp_phn} \
+        --num_convs_word ${num_convs_word} --output_dim_word ${output_dim_word} --dropout_cnn_word ${dropout_cnn_word} --dropout_mlp_word ${dropout_mlp_word} \
+        --num_convs_utt ${num_convs_utt} --output_dim_utt ${output_dim_utt} --dropout_cnn_utt ${dropout_cnn_utt} --dropout_mlp_utt ${dropout_mlp_utt}
+    done
+    python ./collect_summary.py --exp-dir ${exp_dir}
+done
