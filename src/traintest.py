@@ -11,6 +11,7 @@ import os
 import numpy as np
 import time
 from torch.utils.data import Dataset, DataLoader
+import torch.nn.functional as F
 
 sys.path.append(os.path.dirname(os.path.dirname(sys.path[0])))
 
@@ -33,6 +34,10 @@ parser.add_argument("--model", type=str, default='gopt', help="name of the model
 parser.add_argument("--am", type=str, default='librispeech', help="name of the acoustic models")
 parser.add_argument("--noise", type=float, default=0., help="the scale of random noise added on the input GoP feature")
 parser.add_argument("--alpha_mdd", type=float, default=0.3, help="weight for MDD loss")
+
+# SupCon PARAMETERS
+parser.add_argument("--alpha_supcon", type=float, default=0.5, help="weight for SupCon loss")
+parser.add_argument("--temperature_supcon", type=float, default=0.1, help="temperature for SupCon loss")
 
 # V/C FEATURE EXTRACTION PARAMETERS
 parser.add_argument("--num_convs_vc", type=int, default=32, help="Number of convolutional kernels of the vowel and consonant feature extractor CNN")
@@ -70,6 +75,59 @@ parser.add_argument("--num_convs_utt", type=int, default=32, help="Number of con
 parser.add_argument("--output_dim_utt", type=int, default=6, help="Dimension of the output for the Utterance CCC")
 parser.add_argument("--dropout_cnn_utt", type=float, default=0., help="Probability of dropout for Utterance CCC output")
 parser.add_argument("--dropout_mlp_utt", type=float, default=0., help="Probability of dropout for Utterance MLP output")
+
+class SupConLoss(nn.Module):
+    """Supervised Contrastive Learning: https://arxiv.org/pdf/2004.11362.pdf."""
+    def __init__(self, temperature=0.1, contrast_mode='all', base_temperature=0.1):
+        super(SupConLoss, self).__init__()
+        self.temperature = temperature
+        self.contrast_mode = contrast_mode
+        self.base_temperature = base_temperature
+
+    def forward(self, features, labels=None, mask=None):
+        device = (torch.device('cuda') if features.is_cuda else torch.device('cpu'))
+
+        if len(features.shape) < 3:
+            raise ValueError('`features` needs to be [bsz, n_views, ...], at least 3 dimensions are required')
+        if len(features.shape) > 3:
+            features = features.view(features.shape[0], features.shape[1], -1)
+
+        batch_size = features.shape[0]
+        if labels is not None and mask is not None:
+            raise ValueError('Cannot define both `labels` and `mask`')
+        elif labels is None and mask is None:
+            mask = torch.eye(batch_size, dtype=torch.float32).to(device)
+        elif labels is not None:
+            labels = labels.contiguous().view(-1, 1)
+            if labels.shape[0] != batch_size:
+                raise ValueError('Num of labels does not match num of features')
+            mask = torch.eq(labels, labels.T).float().to(device)
+        else:
+            mask = mask.float().to(device)
+
+        contrast_count = features.shape[1]
+        contrast_feature = torch.cat(torch.unbind(features, dim=1), dim=0)
+        
+        anchor_feature = contrast_feature
+        anchor_count = contrast_count
+
+        anchor_dot_contrast = torch.div(torch.matmul(anchor_feature, contrast_feature.T), self.temperature)
+        
+        logits_max, _ = torch.max(anchor_dot_contrast, dim=1, keepdim=True)
+        logits = anchor_dot_contrast - logits_max.detach()
+
+        mask = mask.repeat(anchor_count, contrast_count)
+        logits_mask = torch.scatter(torch.ones_like(mask), 1, torch.arange(batch_size * anchor_count).view(-1, 1).to(device), 0)
+        mask = mask * logits_mask
+
+        exp_logits = torch.exp(logits) * logits_mask
+        log_prob = logits - torch.log(exp_logits.sum(1, keepdim=True) + 1e-6)
+
+        mean_log_prob_pos = (mask * log_prob).sum(1) / (mask.sum(1) + 1e-6)
+
+        loss = - (self.temperature / self.base_temperature) * mean_log_prob_pos
+        loss = loss.view(anchor_count, batch_size).mean()
+        return loss
 
 # just to generate the header for the result.csv
 def gen_result_header():
@@ -116,15 +174,25 @@ def train(audio_model, train_loader_apa, test_loader, args):
     loss_fn = nn.MSELoss()
     loss_fn_mdd = nn.CrossEntropyLoss()
 
+    criterion_supcon = SupConLoss(temperature=args.temperature_supcon).to(device)
+
     print("current #steps=%s, #epochs=%s" % (global_step, epoch))
     print("start training...")
     result = np.zeros([1, 37])
 
     while epoch < args.n_epochs:
+        # 3-stage annealing schedule for alpha_supcon
+        if epoch < 15:
+            alpha_supcon = args.alpha_supcon
+        elif epoch < 35:
+            alpha_supcon = 0.1
+        else:
+            alpha_supcon = 0.01
                 
         train_loader = train_loader_apa
             
         print('Epoch: {}'.format(epoch))
+        print('Current alpha_supcon: {}'.format(alpha_supcon))
         print('Number of batches: {}'.format(len(train_loader)))
             
         audio_model.train()
@@ -150,7 +218,7 @@ def train(audio_model, train_loader_apa, test_loader, args):
                 print('warm-up learning rate is {:f}'.format(optimizer.param_groups[0]['lr']))
     
             words = word_label[:,:,3]
-            u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd = audio_model(audio_input, cano_phns, words, dur_feat, ener_feat, w2v_feat, hubert_feat, wavlm_feat)
+            u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd, mdd_feats = audio_model(audio_input, cano_phns, words, dur_feat, ener_feat, w2v_feat, hubert_feat, wavlm_feat)
              
             # APA LOSS--------------------------------------------------------------------------------------------------------------------------
             
@@ -187,14 +255,24 @@ def train(audio_model, train_loader_apa, test_loader, args):
             mask = real_phns != -1
             real_phns = real_phns[mask].to(device)
             mdd = mdd[mask]
+            valid_mdd_feats = mdd_feats[mask]
                      
             # We compute the MDD loss
             loss_mdd = loss_fn_mdd(mdd, real_phns.long())
+            valid_mdd_feats = F.normalize(valid_mdd_feats, dim=1)
+
+            valid_mdd_feats = valid_mdd_feats.unsqueeze(1)
+            if valid_mdd_feats.shape[0] > 1:
+                loss_supcon = criterion_supcon(valid_mdd_feats, real_phns.long())
+            else:
+                loss_supcon = torch.tensor(0.0, device=device)
+
+            loss_mdd_total = loss_mdd + (alpha_supcon * loss_supcon)
                 
             #------------------------------------------------------------------------------------------------------------------------------------
                
             # Final loss
-            loss = loss_apa + args.alpha_mdd * loss_mdd 
+            loss = loss_apa + args.alpha_mdd * loss_mdd_total 
 
             optimizer.zero_grad()
             loss.backward()  
@@ -267,7 +345,7 @@ def validate(audio_model, val_loader, args, best_mse):
             
             # compute output
             words = word_label[:,:,3]
-            u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd = audio_model(audio_input, cano_phns, words, dur_feat, ener_feat,w2v_feat, hubert_feat, wavlm_feat)
+            u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd, _ = audio_model(audio_input, cano_phns, words, dur_feat, ener_feat,w2v_feat, hubert_feat, wavlm_feat)
             
             if best_mse != -1:
                 
@@ -424,7 +502,7 @@ def valid_word(audio_output, target):
 
     # for each utterance
     for i in range(target.shape[0]):
-        prev_w_id = 0
+        prev_w_id = word_id[i, 0].int()
         start_id = 0
         # for each token
         for j in range(target.shape[1]):

@@ -267,6 +267,8 @@ class M3C(nn.Module):
         phn_reps = []
         mdd_reps = []
 
+        mdd_feats = -torch.ones(x.shape[0], x.shape[1], self.output_dim_phn, device="cuda")
+
         # Select TRIPHONES
         for i in range(x_conv.shape[0]):
             conv_phn=[]
@@ -326,6 +328,8 @@ class M3C(nn.Module):
             # Add the regressions to the regression tensor
             p[i,:p_predict.shape[0]] = p_predict
             mdd[i,:mdd_predict.shape[0]] = mdd_predict
+
+            mdd_feats[i, :p_attns[1].squeeze(0).shape[0]] = p_attns[1].squeeze(0)
         #----------------------------------------------------------------------------------------------------
         
         # WORDS ------------------------------------------------------------------------------------------
@@ -448,4 +452,4 @@ class M3C(nn.Module):
         #----------------------------------------------------------------------------------------------------
 
                 
-        return u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd
+        return u1, u2, u3, u4, u5, p, w1, w2, w3, x_phn, mdd, mdd_feats
